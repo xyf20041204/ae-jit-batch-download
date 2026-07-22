@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         AE JIT 批量下载定制图
 // @namespace    supply.ae.jit.downloader
-// @version      2.1
-// @description  批量下载JIT备货定制品原图和剪切图，支持条件筛选/暂停继续/按类型独立编号
+// @version      3.0
+// @description  批量下载JIT备货定制品原图和剪切图，支持断点续传/可拖动按钮/子文件夹/订单列表
 // @match        https://scm-supplier.aliexpress.com/*
 // @match        https://csp.aliexpress.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=aliexpress.com
@@ -24,6 +24,9 @@
     };
 
     var STORAGE_KEY = "ae_batch_dl_settings";
+    var PROGRESS_KEY = "ae_batch_dl_progress";
+    var BTN_POS_KEY = "ae_batch_dl_btn_pos";
+
     var DEFAULT_SETTINGS = {
         status: "0",
         tags: "26",
@@ -31,6 +34,7 @@
         dateStart: "",
         dateEnd: "",
         pageSize: 100,
+        subfolder: "",
     };
 
     var STATE = {
@@ -43,6 +47,8 @@
         ordersTotal: 0,
         ordersDone: 0,
         abort: false,
+        orders: [],
+        resumeIndex: 0,
     };
 
     var SETTINGS = {};
@@ -76,6 +82,7 @@
         SETTINGS.tags = document.getElementById("ae-set-tags").value;
         SETTINGS.datePreset = document.getElementById("ae-set-date-preset").value;
         SETTINGS.pageSize = parseInt(document.getElementById("ae-set-pagesize").value, 10) || 100;
+        SETTINGS.subfolder = document.getElementById("ae-set-subfolder").value.trim();
         if (SETTINGS.datePreset === "custom") {
             SETTINGS.dateStart = document.getElementById("ae-date-start").value;
             SETTINGS.dateEnd = document.getElementById("ae-date-end").value;
@@ -108,6 +115,40 @@
             pageIndex: pageIndex,
         };
     }
+
+    /* ================================================================
+     *  断点续传：进度存储
+     * ================================================================ */
+
+    function saveProgress() {
+        try {
+            localStorage.setItem(PROGRESS_KEY, JSON.stringify({
+                orders: STATE.orders,
+                currentIndex: STATE.ordersDone,
+                originCounter: STATE.originCounter,
+                snipCounter: STATE.snipCounter,
+                totalOk: STATE.totalOk,
+                totalFail: STATE.totalFail,
+                settings: SETTINGS,
+            }));
+        } catch (e) { /* ignore */ }
+    }
+
+    function loadProgress() {
+        try {
+            var raw = localStorage.getItem(PROGRESS_KEY);
+            if (raw) return JSON.parse(raw);
+        } catch (e) { /* ignore */ }
+        return null;
+    }
+
+    function clearProgress() {
+        try { localStorage.removeItem(PROGRESS_KEY); } catch (e) { /* ignore */ }
+    }
+
+    function hasProgress() {
+        return loadProgress() !== null;
+    }
     /* ================================================================
      *  工具
      * ================================================================ */
@@ -121,14 +162,14 @@
         if (meta) return meta.content;
         var scripts = document.querySelectorAll("script");
         for (var si = 0; si < scripts.length; si++) {
-            var sm = (scripts[si].textContent || "").match(/_scm_token_["'"]?\s*[:=]\s*["'"]([^"'"]+)["'"]/);
+            var sm = (scripts[si].textContent || "").match(/_scm_token_["'']?\s*[:=]\s*["'']([^"'']+)["'']/);
             if (sm) return sm[1];
         }
         return "";
     }
 
     /* ================================================================
-     *  UI - 浮动按钮
+     *  UI - 可拖动浮动按钮
      * ================================================================ */
 
     var _btn = null;
@@ -146,11 +187,65 @@
             background: "linear-gradient(135deg, #ff6a00, #ee0979)",
             border: "none", borderRadius: "50px", cursor: "pointer",
             boxShadow: "0 4px 20px rgba(238,9,121,0.4)",
-            transition: "all 0.2s",
+            transition: "transform 0.2s", userSelect: "none",
         });
-        _btn.onmouseenter = function () { _btn.style.transform = "scale(1.05)"; };
-        _btn.onmouseleave = function () { _btn.style.transform = "scale(1)"; };
-        _btn.onclick = onMainButtonClick;
+
+        // 恢复保存的位置
+        try {
+            var posRaw = localStorage.getItem(BTN_POS_KEY);
+            if (posRaw) {
+                var pos = JSON.parse(posRaw);
+                _btn.style.left = pos.x + "px";
+                _btn.style.top = pos.y + "px";
+                _btn.style.right = "auto";
+                _btn.style.bottom = "auto";
+            }
+        } catch (e) { /* ignore */ }
+
+        // 拖拽逻辑
+        var dragging = false;
+        var startX = 0, startY = 0, btnStartX = 0, btnStartY = 0;
+        var moved = false;
+
+        _btn.addEventListener("mousedown", function (e) {
+            dragging = true;
+            moved = false;
+            startX = e.clientX;
+            startY = e.clientY;
+            var rect = _btn.getBoundingClientRect();
+            btnStartX = rect.left;
+            btnStartY = rect.top;
+            e.preventDefault();
+        });
+
+        document.addEventListener("mousemove", function (e) {
+            if (!dragging) return;
+            var dx = e.clientX - startX;
+            var dy = e.clientY - startY;
+            if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
+            if (moved) {
+                _btn.style.left = btnStartX + dx + "px";
+                _btn.style.top = btnStartY + dy + "px";
+                _btn.style.right = "auto";
+                _btn.style.bottom = "auto";
+            }
+        });
+
+        document.addEventListener("mouseup", function (e) {
+            if (!dragging) return;
+            dragging = false;
+            if (moved) {
+                // 保存位置
+                var rect = _btn.getBoundingClientRect();
+                try {
+                    localStorage.setItem(BTN_POS_KEY, JSON.stringify({ x: rect.left, y: rect.top }));
+                } catch (e2) { /* ignore */ }
+            } else {
+                // 点击行为
+                onMainButtonClick();
+            }
+        });
+
         document.body.appendChild(_btn);
     }
 
@@ -176,8 +271,9 @@
             togglePause();
         }
     }
-
-    /* ---- 弹窗 ---- */
+    /* ================================================================
+     *  UI - 弹窗面板
+     * ================================================================ */
 
     function showOverlay() {
         if (_overlay) { _overlay.style.display = "flex"; return; }
@@ -196,13 +292,13 @@
         var p = document.createElement("div");
         Object.assign(p.style, {
             background: "#fff", borderRadius: "16px", padding: "24px 30px",
-            minWidth: "520px", maxWidth: "640px", maxHeight: "85vh",
+            minWidth: "540px", maxWidth: "680px", maxHeight: "88vh",
             overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.3)",
             color: "#333", fontSize: "14px", lineHeight: "1.6",
         });
 
         p.innerHTML = [
-            '<h2 style="margin:0 0 14px;font-size:18px;">批量下载定制图 <span style="font-size:12px;color:#999;font-weight:normal;">v2.1</span></h2>',
+            '<h2 style="margin:0 0 14px;font-size:18px;">批量下载定制图 <span style="font-size:12px;color:#999;font-weight:normal;">v3.0</span></h2>',
 
             // ===== 设置区 =====
             '<div id="ae-settings-area" style="background:#f8f9fa;border-radius:10px;padding:14px 16px;margin-bottom:10px;">',
@@ -231,23 +327,35 @@
             '      </select>',
             '    </div>',
             '    <div>',
-            '      <label style="font-size:12px;color:#666;">每页条数</label>',
-            '      <input id="ae-set-pagesize" type="number" min="10" max="200" style="width:100%;padding:5px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;box-sizing:border-box;">',
+            '      <label style="font-size:12px;color:#666;">下载子文件夹 <span style="color:#aaa;">(留空=根目录)</span></label>',
+            '      <input id="ae-set-subfolder" type="text" placeholder="如: 2026-07-22" style="width:100%;padding:5px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;box-sizing:border-box;">',
             '    </div>',
             '  </div>',
             '  <div id="ae-custom-date-row" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #e0e0e0;">',
             '    <div style="display:flex;align-items:center;gap:8px;">',
             '      <label style="font-size:12px;color:#666;white-space:nowrap;">从</label>',
-            '      <input id="ae-date-start" type="date" style="flex:1;padding:4px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;">',            '      <label style="font-size:12px;color:#666;white-space:nowrap;">到</label>',
+            '      <input id="ae-date-start" type="date" style="flex:1;padding:4px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;">',
+            '      <label style="font-size:12px;color:#666;white-space:nowrap;">到</label>',
             '      <input id="ae-date-end" type="date" style="flex:1;padding:4px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;">',
             '    </div>',
+            '  </div>',
+            '  <div style="margin-top:8px;">',
+            '    <label style="font-size:12px;color:#666;">每页条数 (仅影响单次请求量)</label>',
+            '    <input id="ae-set-pagesize" type="number" min="10" max="200" style="width:80px;padding:4px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;">',
             '  </div>',
             '</div>',
 
             // ===== 操作按钮行 =====
             '<div style="display:flex;gap:8px;margin-bottom:10px;">',
-            '  <button id="ae-query-btn" style="flex:1;padding:9px 0;background:#f0f0f0;color:#555;border:1px solid #d0d0d0;border-radius:8px;font-size:14px;cursor:pointer;">查询订单数</button>',
+            '  <button id="ae-query-btn" style="flex:1;padding:9px 0;background:#f0f0f0;color:#555;border:1px solid #d0d0d0;border-radius:8px;font-size:14px;cursor:pointer;">查询订单</button>',
             '  <button id="ae-start-dl-btn" style="flex:2;padding:9px 0;background:linear-gradient(135deg,#ff6a00,#ee0979);color:#fff;border:none;border-radius:8px;font-size:15px;font-weight:bold;cursor:pointer;">开始下载</button>',
+            '  <button id="ae-reset-btn" style="flex:1;padding:9px 0;background:#fff0f0;color:#d32f2f;border:1px solid #ef9a9a;border-radius:8px;font-size:13px;cursor:pointer;display:none;">重置进度</button>',
+            '</div>',
+
+            // ===== 订单列表 =====
+            '<div id="ae-order-list-wrap" style="margin-bottom:10px;display:none;">',
+            '  <div style="font-size:13px;font-weight:600;color:#555;margin-bottom:6px;">订单列表</div>',
+            '  <div id="ae-order-list" style="max-height:120px;overflow-y:auto;border:1px solid #e0e0e0;border-radius:8px;font-size:12px;font-family:monospace;"></div>',
             '</div>',
 
             // ===== 进度 =====
@@ -264,7 +372,7 @@
             '</div>',
 
             // 日志
-            '<div id="ae-dl-log" style="font-size:12px;color:#555;max-height:180px;overflow-y:auto;background:#f5f5f5;padding:6px 10px;border-radius:8px;font-family:monospace;white-space:pre-wrap;word-break:break-all;min-height:36px;"></div>',
+            '<div id="ae-dl-log" style="font-size:12px;color:#555;max-height:160px;overflow-y:auto;background:#f5f5f5;padding:6px 10px;border-radius:8px;font-family:monospace;white-space:pre-wrap;word-break:break-all;min-height:36px;"></div>',
 
             // 关闭
             '<div style="margin-top:10px;text-align:right;">',
@@ -281,6 +389,7 @@
         document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
         document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
         document.getElementById("ae-set-pagesize").value = SETTINGS.pageSize || 100;
+        document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
 
         // 自定义日期切换
         var datePresetSel = document.getElementById("ae-set-date-preset");
@@ -294,23 +403,28 @@
             if (SETTINGS.dateEnd) document.getElementById("ae-date-end").value = SETTINGS.dateEnd;
         }
 
-        // 查询按钮
+        // 检查是否有已保存的进度
+        checkAndShowResume();
+
+        // 绑定按钮事件
         document.getElementById("ae-query-btn").onclick = onQuery;
-
-        // 开始/暂停/继续（同一个按钮）
-        document.getElementById("ae-start-dl-btn").onclick = function () {
-            if (!STATE.running) {
-                readSettingsFromUI();
-                saveSettings();
-                setSettingsEnabled(false);
-                updateStartBtn("running");
-                onStart();
-            } else {
-                togglePause();
-            }
-        };
-
-        // 关闭
+       document.getElementById("ae-start-dl-btn").onclick = function () {
+           if (!STATE.running) {
+               var isResume = hasProgress() && STATE.orders.length > 0 && STATE.ordersDone < STATE.orders.length;
+               if (isResume) {
+                   // 继续下载：不读取新设置，使用已保存的
+               } else {
+                   readSettingsFromUI();
+                   saveSettings();
+               }
+               setSettingsEnabled(false);
+               updateStartBtn("running");
+                onStart(isResume);
+           } else {
+               togglePause();
+           }
+       };
+        document.getElementById("ae-reset-btn").onclick = onReset;
         document.getElementById("ae-dl-close-btn").onclick = function () {
             if (STATE.running) {
                 if (!confirm("正在下载中，确定关闭吗？")) return;
@@ -323,8 +437,7 @@
             ov.style.display = "none";
         };
     }
-
-    /* ---- 工具：设置区启用/禁用 ---- */
+    /* ---- 设置区启用/禁用 ---- */
 
     function setSettingsEnabled(enabled) {
         var els = document.querySelectorAll("#ae-settings-area select, #ae-settings-area input");
@@ -371,6 +484,23 @@
     function uiSetStatus(s) { var e = document.getElementById("ae-dl-status"); if (e) e.textContent = s; }
     function uiSetBar(pct) { var e = document.getElementById("ae-dl-bar"); if (e) e.style.width = pct + "%"; }
 
+    /* ---- 订单列表渲染 ---- */
+
+    function renderOrderList(orders, doneIndex) {
+        var wrap = document.getElementById("ae-order-list-wrap");
+        var list = document.getElementById("ae-order-list");
+        if (!wrap || !list) return;
+        if (!orders || orders.length === 0) { wrap.style.display = "none"; return; }
+        wrap.style.display = "block";
+        var html = "";
+        for (var i = 0; i < orders.length; i++) {
+            var icon = i < doneIndex ? "[v]" : (i === doneIndex ? "[>]" : "[ ]");
+            var color = i < doneIndex ? "#4caf50" : (i === doneIndex ? "#ff9800" : "#999");
+            html += '<div style="padding:2px 8px;color:' + color + ';">' + icon + " " + orders[i].orderNo + '</div>';
+        }
+        list.innerHTML = html;
+    }
+
     /* ---- 暂停 ---- */
 
     function togglePause() {
@@ -385,6 +515,72 @@
         while (STATE.paused && !STATE.abort) {
             await new Promise(function (r) { setTimeout(r, 500); });
         }
+    }
+
+    /* ---- 断点续传：检测并显示恢复选项 ---- */
+
+    function checkAndShowResume() {
+        var prog = loadProgress();
+        var resetBtn = document.getElementById("ae-reset-btn");
+        var startBtn = document.getElementById("ae-start-dl-btn");
+        if (prog && prog.orders && prog.orders.length > 0 && prog.currentIndex < prog.orders.length) {
+            // 有未完成的进度
+            if (resetBtn) resetBtn.style.display = "block";
+            if (startBtn) {
+                startBtn.textContent = "继续下载 (" + prog.currentIndex + "/" + prog.orders.length + ")";
+                startBtn.style.background = "linear-gradient(135deg, #43a047, #66bb6a)";
+            }
+            // 恢复设置
+            if (prog.settings) {
+                SETTINGS = prog.settings;
+                document.getElementById("ae-set-status").value = SETTINGS.status || "0";
+                document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
+                document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
+                document.getElementById("ae-set-pagesize").value = SETTINGS.pageSize || 100;
+                document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
+            }
+            // 显示已有进度
+            STATE.orders = prog.orders;
+            STATE.ordersDone = prog.currentIndex;
+            STATE.originCounter = prog.originCounter || 0;
+            STATE.snipCounter = prog.snipCounter || 0;
+            STATE.totalOk = prog.totalOk || 0;
+            STATE.totalFail = prog.totalFail || 0;
+            STATE.ordersTotal = prog.orders.length;
+            uiSetOrders(prog.orders.length);
+            uiSetProgress(prog.currentIndex, prog.orders.length);
+            uiSetOk(prog.totalOk || 0);
+            uiSetFail(prog.totalFail || 0);
+            uiSetBar((prog.currentIndex / prog.orders.length) * 100);
+            renderOrderList(prog.orders, prog.currentIndex);
+            uiSetStatus("检测到未完成进度，点击继续下载或重置");
+            uiLog("恢复点: 已完成 " + prog.currentIndex + "/" + prog.orders.length + " 个订单");
+        }
+    }
+
+    function onReset() {
+        if (!confirm("确定清除已保存的下载进度吗？此操作不可撤销。")) return;
+        clearProgress();
+        STATE.orders = [];
+        STATE.ordersDone = 0;
+        STATE.originCounter = 0;
+        STATE.snipCounter = 0;
+        STATE.totalOk = 0;
+        STATE.totalFail = 0;
+        STATE.ordersTotal = 0;
+        STATE.resumeIndex = 0;
+        uiSetOrders(0);
+        uiSetProgress(0, 0);
+        uiSetOk(0);
+        uiSetFail(0);
+        uiSetBar(0);
+        uiSetStatus("进度已重置");
+        uiClearLog();
+        renderOrderList([], 0);
+        var resetBtn = document.getElementById("ae-reset-btn");
+        if (resetBtn) resetBtn.style.display = "none";
+        updateStartBtn("idle");
+        uiLog("进度已清除，可重新开始下载");
     }
     /* ================================================================
      *  API
@@ -412,8 +608,8 @@
 
     async function apiGET(url, params) {
         var q = new URLSearchParams();
-        for (var k in params) {
-            if (params.hasOwnProperty(k)) q.append(k, params[k]);
+        for (var k2 in params) {
+            if (params.hasOwnProperty(k2)) q.append(k2, params[k2]);
         }
         var resp = await fetch(url + "?" + q.toString(), {
             method: "GET",
@@ -430,11 +626,14 @@
 
     function downloadFile(url, filename, retries) {
         if (retries === undefined) retries = 1;
+        // 子文件夹前缀
+        var sub = SETTINGS.subfolder || "";
+        var fullName = sub ? sub + "/" + filename : filename;
         return new Promise(function (resolve) {
             if (!url) return resolve(false);
             GM_download({
                 url: url,
-                name: filename,
+                name: fullName,
                 saveAs: false,
                 onload: function () { resolve(true); },
                 onerror: function () {
@@ -459,7 +658,7 @@
     }
 
     /* ================================================================
-     *  查询订单数（预览，不下载图片）
+     *  查询订单（预览）
      * ================================================================ */
 
     async function onQuery() {
@@ -484,25 +683,42 @@
             var totalConsignOrders = data.totalCount || 0;
 
             var raw = data.data || [];
-            var customizeCount = 0;
+            var customizeOrders = [];
             for (var ei = 0; ei < raw.length; ei++) {
                 var items = raw[ei].items || [];
                 for (var ii = 0; ii < items.length; ii++) {
                     if ((items[ii].feature || {}).customizeInfoFlag === "1") {
-                        customizeCount++;
+                        customizeOrders.push(raw[ei]);
                         break;
                     }
                 }
             }
 
             uiLog("查询结果: 共 " + totalConsignOrders + " 个订单匹配条件");
-            if (customizeCount > 0) {
-                uiLog("其中第1页有 " + customizeCount + " 个含定制信息的订单 (可能有更多页)");
-                uiSetStatus("查询完成: 共 " + totalConsignOrders + " 个订单");
-            } else {
-                uiLog("第1页未发现含定制信息的订单，建议调整条件或检查日期范围");
-                uiSetStatus("第1页无定制订单，建议调整条件");
+            uiLog("其中 " + customizeOrders.length + " 个含定制信息 (第1页)");
+            uiSetStatus("查询完成: " + customizeOrders.length + " 个定制订单 (第1页)");
+
+            // 显示第1页的订单列表预览
+            var previewOrders = [];
+            for (var pi = 0; pi < customizeOrders.length; pi++) {
+                var orderNo = customizeOrders[pi].consignOrderNo;
+                var tenantId = customizeOrders[pi].tenantId || "AECHOICE";
+                for (var pj = 0; pj < (customizeOrders[pi].items || []).length; pj++) {
+                    var feat = customizeOrders[pi].items[pj].feature || {};
+                    if (feat.customizeInfoFlag === "1" && feat.customizeInfoId) {
+                        previewOrders.push({ orderNo: orderNo, customizeInfoId: feat.customizeInfoId, tenantId: tenantId });
+                        break;
+                    }
+                }
             }
+            STATE.orders = previewOrders;
+            renderOrderList(previewOrders, 0);
+            uiSetOrders(previewOrders.length);
+
+            // 查询后恢复为"开始下载"模式
+            updateStartBtn("idle");
+            var rBtnQ = document.getElementById("ae-reset-btn");
+            if (rBtnQ && !hasProgress()) rBtnQ.style.display = "none";
 
         } catch (err) {
             uiLog("[查询错误] " + (err.message || err));
@@ -591,7 +807,7 @@
             var item = items[i];
             var content = item.content || {};
 
-            // 原图 (使用 originCounter 独立编号)
+            // 原图 (独立编号)
             var originUrl = content.originUrl;
             if (originUrl) {
                 STATE.originCounter++;
@@ -604,15 +820,15 @@
                 uiSetFail(STATE.totalFail);
             }
 
-            // 剪切图 (使用 snipCounter 独立编号)
+            // 剪切图 (独立编号)
             var snipUrl = item.contentSnipingUrl;
             if (snipUrl) {
                 STATE.snipCounter++;
-                var ext = getExtension(snipUrl);
-                var fname = "剪切图" + STATE.snipCounter + "." + ext;
-                var ok = await downloadFile(snipUrl, fname);
-                if (ok) { STATE.totalOk++; uiLog("  OK " + fname); }
-                else { STATE.totalFail++; uiLog("  FAIL " + fname); }
+                var ext2 = getExtension(snipUrl);
+                var fname2 = "剪切图" + STATE.snipCounter + "." + ext2;
+                var ok2 = await downloadFile(snipUrl, fname2);
+                if (ok2) { STATE.totalOk++; uiLog("  OK " + fname2); }
+                else { STATE.totalFail++; uiLog("  FAIL " + fname2); }
                 uiSetOk(STATE.totalOk);
                 uiSetFail(STATE.totalFail);
             }
@@ -622,68 +838,114 @@
     }
     /* ================================================================
      *  主流程
+     *  isResume: true = 从已保存进度继续, false = 从头开始
      * ================================================================ */
 
-    async function onStart() {
+    async function onStart(isResume) {
         if (STATE.running) return;
         STATE.running = true;
         STATE.abort = false;
         STATE.paused = false;
-        STATE.originCounter = 0;
-        STATE.snipCounter = 0;
-        STATE.totalOk = 0;
-        STATE.totalFail = 0;
-        STATE.ordersDone = 0;
+
+        if (!isResume) {
+            STATE.originCounter = 0;
+            STATE.snipCounter = 0;
+            STATE.totalOk = 0;
+            STATE.totalFail = 0;
+            STATE.ordersDone = 0;
+        }
 
         updateMainButton();
 
-        uiClearLog();
-        uiSetOk(0);
-        uiSetFail(0);
-        uiSetBar(0);
-        uiSetOrders(0);
-        uiSetProgress(0, 0);
+        if (!isResume) {
+            uiClearLog();
+            uiSetOk(0);
+            uiSetFail(0);
+            uiSetBar(0);
+            uiSetOrders(0);
+            uiSetProgress(0, 0);
+        }
 
         try {
-            uiSetStatus("正在获取订单列表...");
+            var orders;
 
-            var orders = await fetchAllOrders();
-            if (STATE.abort) {
-                uiSetStatus("已中断");
-                STATE.running = false;
-                STATE.paused = false;
-                updateMainButton();
-                setSettingsEnabled(true);
-                updateStartBtn("idle");
-                return;
+            if (isResume) {
+                // 从已保存的进度恢复
+                var prog = loadProgress();
+                if (!prog || !prog.orders) {
+                    uiLog("没有可恢复的进度");
+                    uiSetStatus("无可恢复进度");
+                    STATE.running = false;
+                    updateMainButton();
+                    setSettingsEnabled(true);
+                    updateStartBtn("idle");
+                    return;
+                }
+                orders = prog.orders;
+                STATE.orders = orders;
+                STATE.ordersDone = prog.currentIndex || 0;
+                STATE.originCounter = prog.originCounter || 0;
+                STATE.snipCounter = prog.snipCounter || 0;
+                STATE.totalOk = prog.totalOk || 0;
+                STATE.totalFail = prog.totalFail || 0;
+                uiLog("从进度恢复: 跳过前 " + STATE.ordersDone + " 个已完成订单");
+            } else {
+                // 全新查询
+                uiSetStatus("正在获取订单列表...");
+                orders = await fetchAllOrders();
+                if (STATE.abort) {
+                    uiSetStatus("已中断");
+                    STATE.running = false;
+                    updateMainButton();
+                    setSettingsEnabled(true);
+                    updateStartBtn("idle");
+                    return;
+                }
+
+                STATE.orders = orders;
+                STATE.ordersDone = 0;
+                // 保存进度（刚获取的订单列表）
+                saveProgress();
             }
 
             STATE.ordersTotal = orders.length;
             uiSetOrders(orders.length);
+            renderOrderList(orders, STATE.ordersDone);
 
-            if (orders.length === 0) {
-                uiLog("没有找到符合条件的定制订单。请先用查询按钮检查条件。");
-                uiSetStatus("完成（无订单）");
+            if (orders.length === 0 || STATE.ordersDone >= orders.length) {
+                if (STATE.ordersDone >= orders.length && orders.length > 0) {
+                    uiLog("所有订单已完成");
+                    uiSetStatus("所有订单已完成");
+                    clearProgress();
+                } else {
+                    uiLog("没有找到符合条件的定制订单。");
+                    uiSetStatus("完成（无订单）");
+                }
                 STATE.running = false;
-                STATE.paused = false;
                 updateMainButton();
                 setSettingsEnabled(true);
                 updateStartBtn("idle");
+                var rBtn = document.getElementById("ae-reset-btn");
+                if (rBtn) rBtn.style.display = "none";
                 return;
             }
 
-            uiLog("共 " + orders.length + " 个订单含定制信息");
+            uiLog("共 " + orders.length + " 个订单，从第 " + (STATE.ordersDone + 1) + " 个开始");
             uiSetStatus("正在下载...");
 
-            for (var i = 0; i < orders.length; i++) {
+            for (var i = STATE.ordersDone; i < orders.length; i++) {
                 if (STATE.abort) break;
                 await checkPause();
 
                 STATE.ordersDone = i + 1;
                 uiSetProgress(STATE.ordersDone, orders.length);
                 uiSetBar((STATE.ordersDone / orders.length) * 100);
+                renderOrderList(orders, STATE.ordersDone);
 
                 await processOrder(orders[i], orders.length);
+
+                // 每完成一个订单就保存进度
+                saveProgress();
 
                 if (i < orders.length - 1 && !STATE.abort) {
                     await new Promise(function (r) { setTimeout(r, 800); });
@@ -692,21 +954,28 @@
 
             var summary = "完成! 共下载 " + STATE.totalOk + " 张图片";
             if (STATE.totalFail > 0) summary += "，" + STATE.totalFail + " 张失败";
-            if (STATE.abort) summary = "已中断";
+            if (STATE.abort) summary = "已中断 (进度已保存，可继续)";
             uiSetStatus(summary);
-            uiLog("───── " + summary + " ─────");
+            uiLog("----- " + summary + " -----");
 
-            if (!STATE.abort && typeof GM_notification === "function") {
-                GM_notification({
-                    title: "AE JIT 下载完成",
-                    text: "成功 " + STATE.totalOk + " 张，失败 " + STATE.totalFail + " 张",
-                    timeout: 5000,
-                });
+            if (!STATE.abort) {
+                clearProgress();
+                var rBtn2 = document.getElementById("ae-reset-btn");
+                if (rBtn2) rBtn2.style.display = "none";
+                if (typeof GM_notification === "function") {
+                    GM_notification({
+                        title: "AE JIT 下载完成",
+                        text: "成功 " + STATE.totalOk + " 张，失败 " + STATE.totalFail + " 张",
+                        timeout: 5000,
+                    });
+                }
             }
         } catch (err) {
             uiLog("[错误] " + (err.message || err));
             uiSetStatus("出错: " + (err.message || err));
             console.error(err);
+            // 出错时也保存进度
+            saveProgress();
         }
 
         STATE.running = false;
@@ -714,6 +983,12 @@
         updateMainButton();
         setSettingsEnabled(true);
         updateStartBtn("idle");
+        // 如果进度已保存，显示重置按钮和继续按钮
+        if (hasProgress()) {
+            var rBtn3 = document.getElementById("ae-reset-btn");
+            if (rBtn3) rBtn3.style.display = "block";
+            checkAndShowResume();
+        }
     }
 
     /* ================================================================
