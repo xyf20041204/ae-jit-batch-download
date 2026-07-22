@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         AE JIT 批量下载定制图
 // @namespace    supply.ae.jit.downloader
-// @version      3.0
-// @description  批量下载JIT备货定制品原图和剪切图，支持断点续传/可拖动按钮/子文件夹/订单列表
+// @version      3.1
+// @description  批量下载JIT备货定制品原图和剪切图，支持PNG转换/并行下载/断点续传/可拖动按钮/子文件夹/订单列表
 // @match        https://scm-supplier.aliexpress.com/*
 // @match        https://csp.aliexpress.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=aliexpress.com
 // @grant        GM_download
 // @grant        GM_notification
+// @grant        GM_xmlhttpRequest
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -34,6 +35,7 @@
         dateStart: "",
         dateEnd: "",
         subfolder: "",
+        convertPng: false,
     };
 
     var STATE = {
@@ -81,6 +83,7 @@
         SETTINGS.tags = document.getElementById("ae-set-tags").value;
         SETTINGS.datePreset = document.getElementById("ae-set-date-preset").value;
         SETTINGS.subfolder = document.getElementById("ae-set-subfolder").value.trim();
+        SETTINGS.convertPng = document.getElementById("ae-set-convert-png").checked;
         if (SETTINGS.datePreset === "custom") {
             SETTINGS.dateStart = document.getElementById("ae-date-start").value;
             SETTINGS.dateEnd = document.getElementById("ae-date-end").value;
@@ -296,7 +299,7 @@
         });
 
         p.innerHTML = [
-            '<h2 style="margin:0 0 14px;font-size:18px;">批量下载定制图 <span style="font-size:12px;color:#999;font-weight:normal;">v3.0</span></h2>',
+            '<h2 style="margin:0 0 14px;font-size:18px;">批量下载定制图 <span style="font-size:12px;color:#999;font-weight:normal;">v3.1</span></h2>',
 
             // ===== 设置区 =====
             '<div id="ae-settings-area" style="background:#f8f9fa;border-radius:10px;padding:14px 16px;margin-bottom:10px;">',
@@ -328,6 +331,11 @@
             '      <label style="font-size:12px;color:#666;">下载子文件夹 <span style="color:#aaa;">(留空=根目录)</span></label>',
             '      <input id="ae-set-subfolder" type="text" placeholder="如: 2026-07-22" style="width:100%;padding:5px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;box-sizing:border-box;">',
             '    </div>',
+            '  </div>',
+            // PNG转换
+            '  <div style="margin-top:8px;padding:6px 0;border-top:1px solid #e0e0e0;display:flex;align-items:center;gap:8px;">',
+            '    <input id="ae-set-convert-png" type="checkbox" style="margin:0;">',
+            '    <label for="ae-set-convert-png" style="font-size:12px;color:#666;cursor:pointer;">下载时转换为 PNG 格式 <span style="color:#aaa;">(较慢但兼容性好)</span></label>',
             '  </div>',
             '  <div id="ae-custom-date-row" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #e0e0e0;">',
             '    <div style="display:flex;align-items:center;gap:8px;">',
@@ -383,6 +391,7 @@
         document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
          document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
          document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
+        document.getElementById("ae-set-convert-png").checked = SETTINGS.convertPng === true;
 
         // 自定义日期切换
         var datePresetSel = document.getElementById("ae-set-date-preset");
@@ -530,6 +539,7 @@
                 document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
                  document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
                  document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
+        document.getElementById("ae-set-convert-png").checked = SETTINGS.convertPng === true;
             }
             // 显示已有进度
             STATE.orders = prog.orders;
@@ -647,6 +657,69 @@
             var m = new URL(url).pathname.match(/\.(\w+)$/);
             return m ? m[1] : "png";
         } catch (e) { return "png"; }
+    }
+
+    /* ---- PNG 转换 ---- */
+
+    function fetchBlob(url) {
+        return new Promise(function (resolve, reject) {
+            GM_xmlhttpRequest({
+                method: "GET",
+                url: url,
+                responseType: "blob",
+                onload: function (resp) { resolve(resp.response); },
+                onerror: function () { reject(new Error("fetchBlob failed")); },
+                ontimeout: function () { reject(new Error("fetchBlob timeout")); },
+            });
+        });
+    }
+
+    function blobToPngBlob(blob) {
+        return new Promise(function (resolve, reject) {
+            var url = URL.createObjectURL(blob);
+            var img = new Image();
+            img.onload = function () {
+                var canvas = document.createElement("canvas");
+                canvas.width = img.naturalWidth;
+                canvas.height = img.naturalHeight;
+                var ctx = canvas.getContext("2d");
+                ctx.drawImage(img, 0, 0);
+                URL.revokeObjectURL(url);
+                canvas.toBlob(function (pngBlob) {
+                    if (pngBlob) resolve(pngBlob);
+                    else reject(new Error("canvas.toBlob returned null"));
+                }, "image/png");
+            };
+            img.onerror = function () {
+                URL.revokeObjectURL(url);
+                reject(new Error("Image decode failed"));
+            };
+            img.src = url;
+        });
+    }
+
+    function downloadPngBlob(pngBlob, filename) {
+        return new Promise(function (resolve) {
+            var blobUrl = URL.createObjectURL(pngBlob);
+            GM_download({
+                url: blobUrl,
+                name: filename,
+                saveAs: false,
+                onload: function () { URL.revokeObjectURL(blobUrl); resolve(true); },
+                onerror: function () { URL.revokeObjectURL(blobUrl); resolve(false); },
+                ontimeout: function () { URL.revokeObjectURL(blobUrl); resolve(false); },
+            });
+        });
+    }
+
+    async function downloadFileConvertPng(url, filename) {
+        try {
+            var blob = await fetchBlob(url);
+            var pngBlob = await blobToPngBlob(blob);
+            return await downloadPngBlob(pngBlob, filename);
+        } catch (e) {
+            return false;
+        }
     }
 
     /* ================================================================
@@ -798,29 +871,33 @@
 
             var item = items[i];
             var content = item.content || {};
+            var tasks = [];
+            var taskNames = [];
 
             // 原图 (独立编号)
             var originUrl = content.originUrl;
             if (originUrl) {
                 STATE.originCounter++;
-                var ext = getExtension(originUrl);
-                var fname = "原图" + STATE.originCounter + "." + ext;
-                var ok = await downloadFile(originUrl, fname);
-                if (ok) { STATE.totalOk++; uiLog("  OK " + fname); }
-                else { STATE.totalFail++; uiLog("  FAIL " + fname); }
-                uiSetOk(STATE.totalOk);
-                uiSetFail(STATE.totalFail);
+                var fname = "原图" + STATE.originCounter + ".png";
+                tasks.push(SETTINGS.convertPng ? downloadFileConvertPng(originUrl, fname) : downloadFile(originUrl, fname));
+                taskNames.push(fname);
             }
 
             // 剪切图 (独立编号)
             var snipUrl = item.contentSnipingUrl;
             if (snipUrl) {
                 STATE.snipCounter++;
-                var ext2 = getExtension(snipUrl);
-                var fname2 = "剪切图" + STATE.snipCounter + "." + ext2;
-                var ok2 = await downloadFile(snipUrl, fname2);
-                if (ok2) { STATE.totalOk++; uiLog("  OK " + fname2); }
-                else { STATE.totalFail++; uiLog("  FAIL " + fname2); }
+                var fname2 = "剪切图" + STATE.snipCounter + ".png";
+                tasks.push(SETTINGS.convertPng ? downloadFileConvertPng(snipUrl, fname2) : downloadFile(snipUrl, fname2));
+                taskNames.push(fname2);
+            }
+
+            if (tasks.length > 0) {
+                var results = await Promise.all(tasks);
+                for (var ti = 0; ti < results.length; ti++) {
+                    if (results[ti]) { STATE.totalOk++; uiLog("  OK " + taskNames[ti]); }
+                    else { STATE.totalFail++; uiLog("  FAIL " + taskNames[ti]); }
+                }
                 uiSetOk(STATE.totalOk);
                 uiSetFail(STATE.totalFail);
             }
@@ -940,7 +1017,7 @@
                 saveProgress();
 
                 if (i < orders.length - 1 && !STATE.abort) {
-                    await new Promise(function (r) { setTimeout(r, 800); });
+                    await new Promise(function (r) { setTimeout(r, 200); });
                 }
             }
 
