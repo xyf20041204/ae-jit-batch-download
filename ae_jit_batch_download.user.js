@@ -33,7 +33,6 @@
         datePreset: "30",
         dateStart: "",
         dateEnd: "",
-        pageSize: 100,
         subfolder: "",
     };
 
@@ -81,7 +80,6 @@
         SETTINGS.status = document.getElementById("ae-set-status").value;
         SETTINGS.tags = document.getElementById("ae-set-tags").value;
         SETTINGS.datePreset = document.getElementById("ae-set-date-preset").value;
-        SETTINGS.pageSize = parseInt(document.getElementById("ae-set-pagesize").value, 10) || 100;
         SETTINGS.subfolder = document.getElementById("ae-set-subfolder").value.trim();
         if (SETTINGS.datePreset === "custom") {
             SETTINGS.dateStart = document.getElementById("ae-date-start").value;
@@ -111,7 +109,7 @@
             createDateEnd: fmt(endDate) + " 23:59:59",
             createDateStart: fmt(startDate) + " 00:00:00",
             itemTags: SETTINGS.tags || "26",
-            pageSize: SETTINGS.pageSize || 100,
+            pageSize: 100,
             pageIndex: pageIndex,
         };
     }
@@ -338,12 +336,8 @@
             '      <label style="font-size:12px;color:#666;white-space:nowrap;">到</label>',
             '      <input id="ae-date-end" type="date" style="flex:1;padding:4px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;">',
             '    </div>',
-            '  </div>',
-            '  <div style="margin-top:8px;">',
-            '    <label style="font-size:12px;color:#666;">每页条数 (仅影响单次请求量)</label>',
-            '    <input id="ae-set-pagesize" type="number" min="10" max="200" style="width:80px;padding:4px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;">',
-            '  </div>',
-            '</div>',
+          '  </div>',
+          '</div>',
 
             // ===== 操作按钮行 =====
             '<div style="display:flex;gap:8px;margin-bottom:10px;">',
@@ -387,9 +381,8 @@
         // 填充设置
         document.getElementById("ae-set-status").value = SETTINGS.status || "0";
         document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
-        document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
-        document.getElementById("ae-set-pagesize").value = SETTINGS.pageSize || 100;
-        document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
+         document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
+         document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
 
         // 自定义日期切换
         var datePresetSel = document.getElementById("ae-set-date-preset");
@@ -535,9 +528,8 @@
                 SETTINGS = prog.settings;
                 document.getElementById("ae-set-status").value = SETTINGS.status || "0";
                 document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
-                document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
-                document.getElementById("ae-set-pagesize").value = SETTINGS.pageSize || 100;
-                document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
+                 document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
+                 document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
             }
             // 显示已有进度
             STATE.orders = prog.orders;
