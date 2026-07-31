@@ -1,0 +1,38 @@
+{
+    "manifest_version": 3,
+    "name": "AE JIT 批量下载定制图",
+    "version": "3.3",
+    "description": "批量下载JIT备货定制品原图和剪切图，支持PNG转换、断点续传",
+    "permissions": [
+        "downloads",
+        "storage",
+        "notifications"
+    ],
+    "host_permissions": [
+        "https://scm-supplier.aliexpress.com/*",
+        "https://csp.aliexpress.com/*",
+        "https://ae-pic-a1.aliexpress-media.com/*"
+    ],
+    "background": {
+        "service_worker": "background.js"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "https://scm-supplier.aliexpress.com/*",
+                "https://csp.aliexpress.com/*"
+            ],
+            "js": ["content.js"],
+            "run_at": "document_idle"
+        }
+    ],
+    "action": {
+        "default_title": "AE JIT 批量下载",
+        "default_popup": "popup.html"
+    },
+    "icons": {
+        "16": "icons/icon16.png",
+        "48": "icons/icon48.png",
+        "128": "icons/icon128.png"
+    }
+}

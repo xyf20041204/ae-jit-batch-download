@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AE JIT 批量下载定制图
 // @namespace    supply.ae.jit.downloader
-// @version      3.1
+// @version      3.3
 // @description  批量下载JIT备货定制品原图和剪切图，支持PNG转换/并行下载/断点续传/可拖动按钮/子文件夹/订单列表
 // @match        https://scm-supplier.aliexpress.com/*
 // @match        https://csp.aliexpress.com/*
@@ -29,7 +29,7 @@
     var BTN_POS_KEY = "ae_batch_dl_btn_pos";
 
     var DEFAULT_SETTINGS = {
-        status: "0",
+         status: "10",
         tags: "26",
         datePreset: "30",
         dateStart: "",
@@ -108,7 +108,7 @@
         }
 
         return {
-            aeTallyOrderStatus: SETTINGS.status,
+             purchaseOrderStatus: SETTINGS.status,
             createDateEnd: fmt(endDate) + " 23:59:59",
             createDateStart: fmt(startDate) + " 00:00:00",
             itemTags: SETTINGS.tags || "26",
@@ -150,9 +150,15 @@
     function hasProgress() {
         return loadProgress() !== null;
     }
-    /* ================================================================
-     *  工具
-     * ================================================================ */
+   /* ================================================================
+    *  工具
+    * ================================================================ */
+    function getBatchFolder(counter, maxPerFolder) {
+        if (maxPerFolder === undefined) maxPerFolder = 30;
+        var start = Math.floor((counter - 1) / maxPerFolder) * maxPerFolder + 1;
+        var end = start + maxPerFolder - 1;
+        return start + "-" + end;
+    }
 
     function getScmToken() {
         var m = document.cookie.match(/(?:^|;\s*)_scm_token_=([^;]*)/);
@@ -308,9 +314,9 @@
             '    <div>',
             '      <label style="font-size:12px;color:#666;">订单状态</label>',
             '      <select id="ae-set-status" style="width:100%;padding:5px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;">',
-            '        <option value="0">待确认 (0)</option>',
+            '        <option value="10">待确认 (10)</option>',
             '        <option value="">全部状态</option>',
-            '        <option value="1">已确认 (1)</option>',
+            '        <option value="40">已确认 (40)</option>',
             '      </select>',
             '    </div>',
             '    <div>',
@@ -332,10 +338,17 @@
             '      <input id="ae-set-subfolder" type="text" placeholder="如: 2026-07-22" style="width:100%;padding:5px 8px;border:1px solid #d0d0d0;border-radius:6px;font-size:13px;box-sizing:border-box;">',
             '    </div>',
             '  </div>',
-            // PNG转换
-            '  <div style="margin-top:8px;padding:6px 0;border-top:1px solid #e0e0e0;display:flex;align-items:center;gap:8px;">',
-            '    <input id="ae-set-convert-png" type="checkbox" style="margin:0;">',
-            '    <label for="ae-set-convert-png" style="font-size:12px;color:#666;cursor:pointer;">下载时转换为 PNG 格式 <span style="color:#aaa;">(较慢但兼容性好)</span></label>',
+          // PNG转换
+            '  <div style="margin-top:8px;padding:10px 14px;background:#fff8e1;border-radius:10px;border:1px solid #ffe0b2;display:flex;align-items:center;gap:10px;">',
+            '    <label style="display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none;flex:1;">',
+            '      <input id="ae-set-convert-png" type="checkbox" class="ae-toggle-cb" style="position:absolute;opacity:0;width:0;height:0;">',
+            '      <span class="ae-toggle-visual" style="position:relative;display:inline-block;width:48px;height:26px;background:#ccc;border-radius:13px;transition:0.3s;flex-shrink:0;cursor:pointer;">',
+            '        <span class="ae-toggle-dot" style="position:absolute;top:2px;left:2px;width:22px;height:22px;background:#fff;border-radius:50%;transition:0.3s;box-shadow:0 1px 3px rgba(0,0,0,0.2);"></span>',
+            '      </span>',
+            '      <span style="font-size:14px;color:#555;font-weight:600;">PNG 格式转换</span>',
+            '    </label>',
+            '    <span id="ae-png-state-label" style="padding:2px 12px;border-radius:10px;font-size:12px;font-weight:600;background:#e8f5e9;color:#2e7d32;"></span>',
+            '    <style>.ae-toggle-cb:checked~.ae-toggle-visual{background:#ff6a00!important}.ae-toggle-cb:checked~.ae-toggle-visual .ae-toggle-dot{left:24px!important}.ae-toggle-visual:hover{background:#bbb!important;box-shadow:0 0 0 2px #ffe0b2}</style>',
             '  </div>',
             '  <div id="ae-custom-date-row" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #e0e0e0;">',
             '    <div style="display:flex;align-items:center;gap:8px;">',
@@ -387,11 +400,26 @@
         _overlay = ov;
 
         // 填充设置
-        document.getElementById("ae-set-status").value = SETTINGS.status || "0";
+        document.getElementById("ae-set-status").value = SETTINGS.status || "10";
         document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
          document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
          document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
-        document.getElementById("ae-set-convert-png").checked = SETTINGS.convertPng === true;
+       document.getElementById("ae-set-convert-png").checked = SETTINGS.convertPng === true;
+        // PNG开关联动
+        (function(){
+          var cb=document.getElementById("ae-set-convert-png");
+          var lb=document.getElementById("ae-png-state-label");
+          if(!cb||!lb)return;
+          function sync(){
+            if(cb.checked){
+              lb.textContent="已开启";lb.style.background="#e8f5e9";lb.style.color="#2e7d32";
+            }else{
+              lb.textContent="已关闭";lb.style.background="#fce4ec";lb.style.color="#c62828";
+            }
+          }
+          cb.addEventListener("change",sync);
+          sync();
+        })();
 
         // 自定义日期切换
         var datePresetSel = document.getElementById("ae-set-date-preset");
@@ -399,11 +427,15 @@
         datePresetSel.onchange = function () {
             customDateRow.style.display = this.value === "custom" ? "block" : "none";
         };
-        if (SETTINGS.datePreset === "custom") {
-            customDateRow.style.display = "block";
-            if (SETTINGS.dateStart) document.getElementById("ae-date-start").value = SETTINGS.dateStart;
-            if (SETTINGS.dateEnd) document.getElementById("ae-date-end").value = SETTINGS.dateEnd;
-        }
+       if (SETTINGS.datePreset === "custom") {
+           customDateRow.style.display = "block";
+            var today = new Date();
+            var monthAgo = new Date(today);
+            monthAgo.setDate(monthAgo.getDate() - 30);
+            function fmtYMD(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+            document.getElementById("ae-date-start").value = SETTINGS.dateStart || fmtYMD(monthAgo);
+            document.getElementById("ae-date-end").value = SETTINGS.dateEnd || fmtYMD(today);
+       }
 
         // 检查是否有已保存的进度
         checkAndShowResume();
@@ -535,11 +567,13 @@
             // 恢复设置
             if (prog.settings) {
                 SETTINGS = prog.settings;
-                document.getElementById("ae-set-status").value = SETTINGS.status || "0";
+                document.getElementById("ae-set-status").value = SETTINGS.status || "10";
                 document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
-                 document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
-                 document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
+                document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
+                document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
+        // PNG状态同步 - 先设置checkbox状态，再通过change事件更新标签
         document.getElementById("ae-set-convert-png").checked = SETTINGS.convertPng === true;
+        document.getElementById("ae-set-convert-png").dispatchEvent(new Event("change"));
             }
             // 显示已有进度
             STATE.orders = prog.orders;
@@ -622,21 +656,18 @@
         return resp.json();
     }
 
-    /* ================================================================
-     *  下载
-     * ================================================================ */
+   /* ================================================================
+    *  下载
+    * ================================================================ */
 
-    function downloadFile(url, filename, retries) {
-        if (retries === undefined) retries = 1;
-        // 子文件夹前缀
-        var sub = SETTINGS.subfolder || "";
-        var fullName = sub ? sub + "/" + filename : filename;
-        return new Promise(function (resolve) {
-            if (!url) return resolve(false);
-            GM_download({
-                url: url,
-                name: fullName,
-                saveAs: false,
+   function downloadFile(url, filename, retries) {
+       if (retries === undefined) retries = 1;
+       return new Promise(function (resolve) {
+           if (!url) return resolve(false);
+           GM_download({
+               url: url,
+                name: filename,
+               saveAs: false,
                 onload: function () { resolve(true); },
                 onerror: function () {
                     if (retries > 0) {
@@ -698,13 +729,13 @@
         });
     }
 
-    function downloadPngBlob(pngBlob, filename) {
-        return new Promise(function (resolve) {
-            var blobUrl = URL.createObjectURL(pngBlob);
-            GM_download({
-                url: blobUrl,
-                name: filename,
-                saveAs: false,
+   function downloadPngBlob(pngBlob, filename) {
+       return new Promise(function (resolve) {
+           var blobUrl = URL.createObjectURL(pngBlob);
+           GM_download({
+               url: blobUrl,
+               name: filename,
+               saveAs: false,
                 onload: function () { URL.revokeObjectURL(blobUrl); resolve(true); },
                 onerror: function () { URL.revokeObjectURL(blobUrl); resolve(false); },
                 ontimeout: function () { URL.revokeObjectURL(blobUrl); resolve(false); },
@@ -742,7 +773,7 @@
 
         try {
             var params = buildQueryParams(1);
-            uiLog("查询条件: 状态=" + (params.aeTallyOrderStatus || "全部") + " | 标签=" + params.itemTags + " | 日期 " + params.createDateStart + " ~ " + params.createDateEnd);
+            uiLog("查询条件: 状态=" + (params.purchaseOrderStatus || "全部") + " | 标签=" + params.itemTags + " | 日期 " + params.createDateStart + " ~ " + params.createDateEnd);
 
             var data = await apiPOST(API.ORDER_LIST, params);
             var totalConsignOrders = data.totalCount || 0;
@@ -768,11 +799,14 @@
             for (var pi = 0; pi < customizeOrders.length; pi++) {
                 var orderNo = customizeOrders[pi].consignOrderNo;
                 var tenantId = customizeOrders[pi].tenantId || "AECHOICE";
+                var seenCids = {};
                 for (var pj = 0; pj < (customizeOrders[pi].items || []).length; pj++) {
                     var feat = customizeOrders[pi].items[pj].feature || {};
                     if (feat.customizeInfoFlag === "1" && feat.customizeInfoId) {
+                        var cid = String(feat.customizeInfoId);
+                        if (seenCids[cid]) continue;
+                        seenCids[cid] = true;
                         previewOrders.push({ orderNo: orderNo, customizeInfoId: feat.customizeInfoId, tenantId: tenantId });
-                        break;
                     }
                 }
             }
@@ -801,6 +835,7 @@
         var allOrders = [];
         var page = 1;
         var hasMore = true;
+        var totalFetched = 0;
 
         while (hasMore) {
             uiLog("请求第 " + page + " 页...");
@@ -809,31 +844,35 @@
 
             var params = buildQueryParams(page);
             if (page === 1) {
-                uiLog("查询条件: 状态=" + (params.aeTallyOrderStatus || "全部") + " | 标签=" + params.itemTags + " | 日期 " + params.createDateStart + " ~ " + params.createDateEnd);
+                uiLog("查询条件: 状态=" + (params.purchaseOrderStatus || "全部") + " | 标签=" + params.itemTags + " | 日期 " + params.createDateStart + " ~ " + params.createDateEnd);
             }
 
             var data = await apiPOST(API.ORDER_LIST, params);
             var raw = data.data || [];
+            totalFetched += raw.length;
 
             for (var ei = 0; ei < raw.length; ei++) {
                 var entry = raw[ei];
                 var orderNo = entry.consignOrderNo;
                 if (!orderNo) continue;
                 var tenantId = entry.tenantId || "AECHOICE";
+                var seenCids = {};
                 for (var ii = 0; ii < (entry.items || []).length; ii++) {
                     var feat = entry.items[ii].feature || {};
                     if (feat.customizeInfoFlag === "1" && feat.customizeInfoId) {
+                        var cid = String(feat.customizeInfoId);
+                        if (seenCids[cid]) continue;
+                        seenCids[cid] = true;
                         allOrders.push({
                             orderNo: orderNo,
                             customizeInfoId: feat.customizeInfoId,
                             tenantId: tenantId,
                         });
-                        break;
                     }
                 }
             }
 
-            hasMore = (data.totalCount || 0) > allOrders.length;
+            hasMore = raw.length > 0 && (data.totalCount || 0) > totalFetched;
             page++;
         }
 
@@ -842,7 +881,7 @@
 
     async function processOrder(order, ordersTotal) {
         var orderNo = order.orderNo;
-        uiLog("[" + (STATE.ordersDone + 1) + "/" + ordersTotal + "] " + orderNo);
+        uiLog("[" + (STATE.ordersDone + 1) + "/" + ordersTotal + "] " + orderNo + " (定制项:" + order.customizeInfoId + ")");
 
         var info;
         try {
@@ -869,26 +908,32 @@
             await checkPause();
             if (STATE.abort) return;
 
-            var item = items[i];
-            var content = item.content || {};
-            var tasks = [];
-            var taskNames = [];
+           var item = items[i];
+           var content = item.content || {};
+           var tasks = [];
+           var taskNames = [];
 
-            // 原图 (独立编号)
+            var sub = SETTINGS.subfolder ? SETTINGS.subfolder + "/" : "";
+
+            // 原图
             var originUrl = content.originUrl;
             if (originUrl) {
                 STATE.originCounter++;
-                var fname = "原图" + STATE.originCounter + ".png";
-                tasks.push(SETTINGS.convertPng ? downloadFileConvertPng(originUrl, fname) : downloadFile(originUrl, fname));
+                var fname = "原图" + STATE.originCounter;
+                var batchDir = getBatchFolder(STATE.originCounter);
+                var dlPath = sub + "原图/" + batchDir + "/" + fname + ".png";
+                tasks.push(SETTINGS.convertPng ? downloadFileConvertPng(originUrl, dlPath) : downloadFile(originUrl, dlPath));
                 taskNames.push(fname);
             }
 
-            // 剪切图 (独立编号)
+            // 剪切图
             var snipUrl = item.contentSnipingUrl;
             if (snipUrl) {
                 STATE.snipCounter++;
-                var fname2 = "剪切图" + STATE.snipCounter + ".png";
-                tasks.push(SETTINGS.convertPng ? downloadFileConvertPng(snipUrl, fname2) : downloadFile(snipUrl, fname2));
+                var fname2 = "剪切图" + STATE.snipCounter;
+                var batchDir2 = getBatchFolder(STATE.snipCounter);
+                var dlPath2 = sub + "剪切图/" + batchDir2 + "/" + fname2 + ".png";
+                tasks.push(SETTINGS.convertPng ? downloadFileConvertPng(snipUrl, dlPath2) : downloadFile(snipUrl, dlPath2));
                 taskNames.push(fname2);
             }
 

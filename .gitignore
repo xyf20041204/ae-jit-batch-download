@@ -1,0 +1,8 @@
+# 打包产物（可由扩展目录重新生成）
+*.zip
+
+# 系统与编辑器临时文件
+Thumbs.db
+.DS_Store
+desktop.ini
+*.log
