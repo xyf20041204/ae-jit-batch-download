@@ -1,8 +1,8 @@
 {
     "manifest_version": 3,
     "name": "AE JIT 批量下载定制图",
-    "version": "3.3",
-    "description": "批量下载JIT备货定制品原图和剪切图，支持PNG转换、断点续传",
+    "version": "3.4",
+    "description": "批量下载JIT备货定制品原图和剪切图，支持PNG转换、断点续传、多图筛选",
     "permissions": [
         "downloads",
         "storage",

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         AE JIT 批量下载定制图
 // @namespace    supply.ae.jit.downloader
-// @version      3.3
-// @description  批量下载JIT备货定制品原图和剪切图，支持PNG转换/并行下载/断点续传/可拖动按钮/子文件夹/订单列表
+// @version      3.4
+// @description  批量下载JIT备货定制品原图和剪切图，支持PNG转换/并行下载/断点续传/多图筛选/可拖动按钮/子文件夹/订单列表
 // @match        https://scm-supplier.aliexpress.com/*
 // @match        https://csp.aliexpress.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=aliexpress.com
@@ -36,6 +36,7 @@
         dateEnd: "",
         subfolder: "",
         convertPng: false,
+        downloadMulti: false,
     };
 
     var STATE = {
@@ -45,6 +46,7 @@
         snipCounter: 0,
         totalOk: 0,
         totalFail: 0,
+        totalSkip: 0,
         ordersTotal: 0,
         ordersDone: 0,
         abort: false,
@@ -84,6 +86,7 @@
         SETTINGS.datePreset = document.getElementById("ae-set-date-preset").value;
         SETTINGS.subfolder = document.getElementById("ae-set-subfolder").value.trim();
         SETTINGS.convertPng = document.getElementById("ae-set-convert-png").checked;
+        SETTINGS.downloadMulti = document.getElementById("ae-set-download-multi").checked;
         if (SETTINGS.datePreset === "custom") {
             SETTINGS.dateStart = document.getElementById("ae-date-start").value;
             SETTINGS.dateEnd = document.getElementById("ae-date-end").value;
@@ -130,6 +133,7 @@
                 snipCounter: STATE.snipCounter,
                 totalOk: STATE.totalOk,
                 totalFail: STATE.totalFail,
+                totalSkip: STATE.totalSkip,
                 settings: SETTINGS,
             }));
         } catch (e) { /* ignore */ }
@@ -305,7 +309,7 @@
         });
 
         p.innerHTML = [
-            '<h2 style="margin:0 0 14px;font-size:18px;">批量下载定制图 <span style="font-size:12px;color:#999;font-weight:normal;">v3.1</span></h2>',
+            '<h2 style="margin:0 0 14px;font-size:18px;">批量下载定制图 <span style="font-size:12px;color:#999;font-weight:normal;">v3.4</span></h2>',
 
             // ===== 设置区 =====
             '<div id="ae-settings-area" style="background:#f8f9fa;border-radius:10px;padding:14px 16px;margin-bottom:10px;">',
@@ -350,6 +354,17 @@
             '    <span id="ae-png-state-label" style="padding:2px 12px;border-radius:10px;font-size:12px;font-weight:600;background:#e8f5e9;color:#2e7d32;"></span>',
             '    <style>.ae-toggle-cb:checked~.ae-toggle-visual{background:#ff6a00!important}.ae-toggle-cb:checked~.ae-toggle-visual .ae-toggle-dot{left:24px!important}.ae-toggle-visual:hover{background:#bbb!important;box-shadow:0 0 0 2px #ffe0b2}</style>',
             '  </div>',
+            '  <div style="margin-top:8px;padding:10px 14px;background:#e3f2fd;border-radius:10px;border:1px solid #90caf9;display:flex;align-items:center;gap:10px;">',
+            '    <label style="display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none;flex:1;">',
+            '      <input id="ae-set-download-multi" type="checkbox" class="ae-toggle-cb" style="position:absolute;opacity:0;width:0;height:0;">',
+            '      <span class="ae-toggle-visual" style="position:relative;display:inline-block;width:48px;height:26px;background:#ccc;border-radius:13px;transition:0.3s;flex-shrink:0;cursor:pointer;">',
+            '        <span class="ae-toggle-dot" style="position:absolute;top:2px;left:2px;width:22px;height:22px;background:#fff;border-radius:50%;transition:0.3s;box-shadow:0 1px 3px rgba(0,0,0,0.2);"></span>',
+            '      </span>',
+            '      <span style="font-size:14px;color:#555;font-weight:600;">下载多图订单图片 (关闭时仅处理单图)</span>',
+            '    </label>',
+            '    <span id="ae-multi-state-label" style="padding:2px 12px;border-radius:10px;font-size:12px;font-weight:600;background:#e3f2fd;color:#1565c0;"></span>',
+            '    <style>.ae-toggle-cb:checked~.ae-toggle-visual{background:#1e88e5!important}.ae-toggle-cb:checked~.ae-toggle-visual .ae-toggle-dot{left:24px!important}.ae-toggle-visual:hover{background:#bbb!important;box-shadow:0 0 0 2px #90caf9}</style>',
+            '  </div>',
             '  <div id="ae-custom-date-row" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #e0e0e0;">',
             '    <div style="display:flex;align-items:center;gap:8px;">',
             '      <label style="font-size:12px;color:#666;white-space:nowrap;">从</label>',
@@ -378,6 +393,7 @@
             '  <div>已获取订单: <span id="ae-stat-orders">0</span> 个含定制信息</div>',
             '  <div>进度: <span id="ae-stat-progress">0/0</span></div>',
             '  <div>图片: <span id="ae-stat-ok" style="color:#4caf50;font-weight:bold;">0</span> 成功 / <span id="ae-stat-fail" style="color:#f44336;font-weight:bold;">0</span> 失败</div>',
+            '  <div>跳过: <span id="ae-stat-skip" style="color:#fb8c00;font-weight:bold;">0</span> 个多图定制项</div>',
             '  <div id="ae-dl-status" style="color:#666;">请设置条件后操作</div>',
             '</div>',
 
@@ -404,22 +420,29 @@
         document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
          document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
          document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
-       document.getElementById("ae-set-convert-png").checked = SETTINGS.convertPng === true;
-        // PNG开关联动
-        (function(){
-          var cb=document.getElementById("ae-set-convert-png");
-          var lb=document.getElementById("ae-png-state-label");
-          if(!cb||!lb)return;
-          function sync(){
-            if(cb.checked){
-              lb.textContent="已开启";lb.style.background="#e8f5e9";lb.style.color="#2e7d32";
-            }else{
-              lb.textContent="已关闭";lb.style.background="#fce4ec";lb.style.color="#c62828";
+        document.getElementById("ae-set-convert-png").checked = SETTINGS.convertPng === true;
+        document.getElementById("ae-set-download-multi").checked = SETTINGS.downloadMulti === true;
+        // 开关联动
+        function bindToggleUI(cbId, labelId) {
+          var cb = document.getElementById(cbId);
+          var lb = document.getElementById(labelId);
+          if (!cb || !lb) return;
+          function sync() {
+            if (cb.checked) {
+              lb.textContent = "已开启";
+              lb.style.background = "#e8f5e9";
+              lb.style.color = "#2e7d32";
+            } else {
+              lb.textContent = "已关闭";
+              lb.style.background = "#fce4ec";
+              lb.style.color = "#c62828";
             }
           }
-          cb.addEventListener("change",sync);
+          cb.addEventListener("change", sync);
           sync();
-        })();
+        }
+        bindToggleUI("ae-set-convert-png", "ae-png-state-label");
+        bindToggleUI("ae-set-download-multi", "ae-multi-state-label");
 
         // 自定义日期切换
         var datePresetSel = document.getElementById("ae-set-date-preset");
@@ -515,6 +538,7 @@
     function uiSetProgress(cur, total) { var e = document.getElementById("ae-stat-progress"); if (e) e.textContent = cur + "/" + total; }
     function uiSetOk(n) { var e = document.getElementById("ae-stat-ok"); if (e) e.textContent = n; }
     function uiSetFail(n) { var e = document.getElementById("ae-stat-fail"); if (e) e.textContent = n; }
+    function uiSetSkip(n) { var e = document.getElementById("ae-stat-skip"); if (e) e.textContent = n; }
     function uiSetStatus(s) { var e = document.getElementById("ae-dl-status"); if (e) e.textContent = s; }
     function uiSetBar(pct) { var e = document.getElementById("ae-dl-bar"); if (e) e.style.width = pct + "%"; }
 
@@ -571,9 +595,11 @@
                 document.getElementById("ae-set-tags").value = SETTINGS.tags || "26";
                 document.getElementById("ae-set-date-preset").value = SETTINGS.datePreset || "30";
                 document.getElementById("ae-set-subfolder").value = SETTINGS.subfolder || "";
-        // PNG状态同步 - 先设置checkbox状态，再通过change事件更新标签
+        // 开关状态同步 - 先设置checkbox状态，再通过change事件更新标签
         document.getElementById("ae-set-convert-png").checked = SETTINGS.convertPng === true;
         document.getElementById("ae-set-convert-png").dispatchEvent(new Event("change"));
+        document.getElementById("ae-set-download-multi").checked = SETTINGS.downloadMulti === true;
+        document.getElementById("ae-set-download-multi").dispatchEvent(new Event("change"));
             }
             // 显示已有进度
             STATE.orders = prog.orders;
@@ -582,11 +608,13 @@
             STATE.snipCounter = prog.snipCounter || 0;
             STATE.totalOk = prog.totalOk || 0;
             STATE.totalFail = prog.totalFail || 0;
+            STATE.totalSkip = prog.totalSkip || 0;
             STATE.ordersTotal = prog.orders.length;
             uiSetOrders(prog.orders.length);
             uiSetProgress(prog.currentIndex, prog.orders.length);
             uiSetOk(prog.totalOk || 0);
             uiSetFail(prog.totalFail || 0);
+            uiSetSkip(prog.totalSkip || 0);
             uiSetBar((prog.currentIndex / prog.orders.length) * 100);
             renderOrderList(prog.orders, prog.currentIndex);
             uiSetStatus("检测到未完成进度，点击继续下载或重置");
@@ -603,12 +631,14 @@
         STATE.snipCounter = 0;
         STATE.totalOk = 0;
         STATE.totalFail = 0;
+        STATE.totalSkip = 0;
         STATE.ordersTotal = 0;
         STATE.resumeIndex = 0;
         uiSetOrders(0);
         uiSetProgress(0, 0);
         uiSetOk(0);
         uiSetFail(0);
+        uiSetSkip(0);
         uiSetBar(0);
         uiSetStatus("进度已重置");
         uiClearLog();
@@ -904,6 +934,19 @@
         }
 
         var items = info.customizeItems;
+
+        // 多图定制项: 一条定制记录包含多组原图/剪切图
+        var imageCount = 0;
+        for (var ci = 0; ci < items.length; ci++) {
+            if ((items[ci].content && items[ci].content.originUrl) || items[ci].contentSnipingUrl) imageCount++;
+        }
+        if (imageCount > 1 && !SETTINGS.downloadMulti) {
+            STATE.totalSkip++;
+            uiSetSkip(STATE.totalSkip);
+            uiLog("  多图定制项(" + imageCount + "组图)，已跳过");
+            return;
+        }
+
         for (var i = 0; i < items.length; i++) {
             await checkPause();
             if (STATE.abort) return;
@@ -966,6 +1009,7 @@
             STATE.snipCounter = 0;
             STATE.totalOk = 0;
             STATE.totalFail = 0;
+            STATE.totalSkip = 0;
             STATE.ordersDone = 0;
         }
 
@@ -975,6 +1019,7 @@
             uiClearLog();
             uiSetOk(0);
             uiSetFail(0);
+            uiSetSkip(0);
             uiSetBar(0);
             uiSetOrders(0);
             uiSetProgress(0, 0);
@@ -1002,6 +1047,7 @@
                 STATE.snipCounter = prog.snipCounter || 0;
                 STATE.totalOk = prog.totalOk || 0;
                 STATE.totalFail = prog.totalFail || 0;
+                STATE.totalSkip = prog.totalSkip || 0;
                 uiLog("从进度恢复: 跳过前 " + STATE.ordersDone + " 个已完成订单");
             } else {
                 // 全新查询
@@ -1068,6 +1114,7 @@
 
             var summary = "完成! 共下载 " + STATE.totalOk + " 张图片";
             if (STATE.totalFail > 0) summary += "，" + STATE.totalFail + " 张失败";
+            if (STATE.totalSkip > 0) summary += "，跳过 " + STATE.totalSkip + " 个多图定制项";
             if (STATE.abort) summary = "已中断 (进度已保存，可继续)";
             uiSetStatus(summary);
             uiLog("----- " + summary + " -----");
@@ -1079,7 +1126,7 @@
                 if (typeof GM_notification === "function") {
                     GM_notification({
                         title: "AE JIT 下载完成",
-                        text: "成功 " + STATE.totalOk + " 张，失败 " + STATE.totalFail + " 张",
+                        text: "成功 " + STATE.totalOk + " 张，失败 " + STATE.totalFail + " 张" + (STATE.totalSkip > 0 ? "，跳过 " + STATE.totalSkip + " 个多图" : ""),
                         timeout: 5000,
                     });
                 }
