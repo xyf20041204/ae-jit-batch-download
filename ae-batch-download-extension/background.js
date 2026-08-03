@@ -41,7 +41,12 @@ async function handleConvertAndDownload(url, filename) {
     const blob = await response.blob();
 
     // 2. 使用 OffscreenCanvas 转换为 PNG
-    const bitmap = await createImageBitmap(blob);
+    let bitmap;
+    try {
+        bitmap = await createImageBitmap(blob);
+    } catch (e) {
+        throw new Error('图片解码失败: ' + e.message);
+    }
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const ctx = canvas.getContext('2d');
     ctx.drawImage(bitmap, 0, 0);
@@ -67,10 +72,12 @@ async function handleConvertAndDownload(url, filename) {
 function createNotification(title, message) {
     chrome.notifications.create({
         type: 'basic',
-        iconUrl: 'icons/icon48.png',
+        iconUrl: chrome.runtime.getURL('icons/icon48.png'),
         title: title,
         message: message,
         priority: 2
+    }).catch(err => {
+        console.warn('通知创建失败:', err.message);
     });
 }
 

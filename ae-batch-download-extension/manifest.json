@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "AE JIT 批量下载定制图",
-    "version": "3.4",
+    "version": "3.4.1",
     "description": "批量下载JIT备货定制品原图和剪切图，支持PNG转换、断点续传、多图筛选",
     "permissions": [
         "downloads",
@@ -11,7 +11,9 @@
     "host_permissions": [
         "https://scm-supplier.aliexpress.com/*",
         "https://csp.aliexpress.com/*",
-        "https://ae-pic-a1.aliexpress-media.com/*"
+        "https://*.aliexpress-media.com/*",
+        "https://*.alicdn.com/*",
+        "https://*.aliyuncs.com/*"
     ],
     "background": {
         "service_worker": "background.js"

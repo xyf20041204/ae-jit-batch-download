@@ -687,6 +687,7 @@
            chrome.runtime.sendMessage(
                { action: 'download', url: url, filename: filename },
                function (response) {
+                   if (chrome.runtime.lastError) uiLog("  [消息错误] " + chrome.runtime.lastError.message);
                    if (response && response.ok) {
                        resolve(true);
                    } else {
@@ -716,9 +717,14 @@
 
     async function downloadFileConvertPng(url, filename) {
         try {
-            await chrome.runtime.sendMessage({ action: 'convertAndDownload', url: url, filename: filename });
+            var resp = await chrome.runtime.sendMessage({ action: 'convertAndDownload', url: url, filename: filename });
+            if (!resp || !resp.ok) {
+                uiLog("  PNG转换失败: " + (resp && resp.error ? resp.error : "后台未响应"));
+                return false;
+            }
             return true;
         } catch (e) {
+            uiLog("  PNG转换异常: " + e.message);
             return false;
         }
     }
